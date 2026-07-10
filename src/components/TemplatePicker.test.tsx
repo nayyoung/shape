@@ -8,7 +8,8 @@ test('shows each template with numbered ordered blocks', () => {
   render(<TemplatePicker templates={SEED_TEMPLATES} onCommit={() => {}} />)
   expect(screen.getByText('Standard')).toBeInTheDocument()
   expect(screen.getByText('Low Energy Day')).toBeInTheDocument()
-  expect(screen.getAllByText(/1\.\s*Morning wash/).length).toBeGreaterThan(0)
+  expect(screen.getAllByText('Morning wash').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('01').length).toBeGreaterThan(0)
 })
 
 test('commit button uses exact copy and passes the template', async () => {
