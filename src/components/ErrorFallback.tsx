@@ -1,9 +1,11 @@
+import { Frame } from './ui/Frame'
+
 export function ErrorFallback({ message }: { message: string }) {
   return (
-    <main style={{ padding: '1.5rem' }}>
-      <h1>Something went wrong</h1>
+    <Frame marker="ERROR">
+      <h1 className="upper" style={{ fontSize: 22, letterSpacing: '-0.3px' }}>Something went wrong</h1>
       <p>{message}</p>
-      <p>Your day is safe — try reopening the app.</p>
-    </main>
+      <p className="muted upper" style={{ fontSize: 12, letterSpacing: 1 }}>Your day is safe — try reopening the app.</p>
+    </Frame>
   )
 }
