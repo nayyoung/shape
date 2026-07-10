@@ -30,7 +30,7 @@ export function ChipSheet(
             style={{ width: '100%', background: 'none', border: 'none',
               borderBottom: '1px solid var(--rule)', color: 'var(--ink)', font: 'inherit', padding: '4px 0' }} />
         ) : (
-          <button className="mono faint" style={{ background: 'none', border: 'none', letterSpacing: 1 }}
+          <button className="mono muted" style={{ background: 'none', border: 'none', letterSpacing: 1, minHeight: 44, padding: '8px 0' }}
             onClick={() => setNoteOpen(true)}>+ add a word</button>
         )}
       </div>

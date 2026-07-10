@@ -33,7 +33,7 @@ export function LiveScreen(
         {log.blocks.map((b, i) => (
           <div key={b.blockId} className="ruled-row">
             <span className="row-marker">{String(i + 1).padStart(2, '0')}</span>
-            <button className="row-body upper" style={{ textAlign: 'left', background: 'none', border: 'none' }}
+            <button className="row-body upper" style={{ textAlign: 'left', background: 'none', border: 'none', alignSelf: 'stretch', width: '100%' }}
               onClick={() => setOpenId(b.blockId)}>{b.label}</button>
           </div>
         ))}

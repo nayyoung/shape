@@ -28,7 +28,7 @@ export function TemplateEditor(
   }
   const glyph: React.CSSProperties = {
     background: 'none', border: '1px solid var(--rule)', color: 'var(--ink)',
-    width: 32, height: 32, fontFamily: 'var(--mono)',
+    width: 44, height: 44, fontFamily: 'var(--mono)',
   }
 
   return (
