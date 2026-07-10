@@ -1,0 +1,1 @@
+:root{--bg: #111111;--fg: #eeeeee;--muted: #888888;--line: #333333;color-scheme:dark}*{box-sizing:border-box}html,body,#root{height:100%}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;-webkit-font-smoothing:antialiased}
