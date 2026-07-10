@@ -24,6 +24,20 @@ export async function setBlockChips(
   await db.dayLogs.put(log)
 }
 
+export async function closeDayLog(
+  dayKey: string, entries: { blockId: string; chips: Chip[]; note?: string }[],
+): Promise<void> {
+  const log = await db.dayLogs.get(dayKey)
+  if (!log || !log.committed) throw new Error('no committed day to close')
+  const byId = new Map(entries.map((e) => [e.blockId, e]))
+  log.blocks = log.blocks.map((b) => {
+    const e = byId.get(b.blockId)
+    return e ? { ...b, chips: e.chips, note: e.note ?? b.note } : b
+  })
+  log.closed = true
+  await db.dayLogs.put(log)
+}
+
 export async function committedCount(): Promise<number> {
   return db.dayLogs.filter((l) => l.committed).count()
 }

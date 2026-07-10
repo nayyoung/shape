@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from 'vitest'
 import { db } from './db'
-import { commitDay, getDayLog, setBlockChips, committedCount, allDayLogs } from './dayLogs'
+import { commitDay, getDayLog, setBlockChips, closeDayLog, committedCount, allDayLogs } from './dayLogs'
 import { SEED_TEMPLATES } from '../domain/seed'
 
 beforeEach(async () => { await db.delete(); await db.open() })
@@ -35,6 +35,28 @@ test('editing a template later does NOT mutate a past committed day (snapshot)',
   await saveTemplate(edited)
   const log = await getDayLog('2026-07-09')
   expect(log?.blocks[0].label).toBe('Morning wash')
+})
+
+test('closeDayLog sets chips for all blocks and marks the day closed (CR-04)', async () => {
+  const committed = await commitDay('2026-07-09', SEED_TEMPLATES[0], 1)
+  const [a, b] = committed.blocks
+  await closeDayLog('2026-07-09', [
+    { blockId: a.blockId, chips: ['flowed'] },
+    { blockId: b.blockId, chips: [] },
+  ])
+  const log = await getDayLog('2026-07-09')
+  expect(log?.closed).toBe(true)
+  expect(log?.blocks[0].chips).toEqual(['flowed'])
+  expect(log?.blocks[1].chips).toEqual([])
+})
+
+test('a day closed with zero chips is stored like any other (CR-04)', async () => {
+  const committed = await commitDay('2026-07-09', SEED_TEMPLATES[0], 1)
+  await closeDayLog('2026-07-09', committed.blocks.map((b) => ({ blockId: b.blockId, chips: [] })))
+  const log = await getDayLog('2026-07-09')
+  expect(log?.closed).toBe(true)
+  expect(log?.committed).toBe(true)
+  expect(log?.blocks.every((b) => b.chips.length === 0)).toBe(true)
 })
 
 test('committedCount counts only committed days', async () => {

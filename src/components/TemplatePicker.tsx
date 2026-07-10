@@ -17,7 +17,7 @@ export function TemplatePicker(
               <li key={b.id}>{i + 1}. {b.label}</li>
             ))}
           </ol>
-          <button onClick={() => onCommit(t)}>use this shape today</button>
+          <button className="commit" onClick={() => onCommit(t)}>use this shape today</button>
           {onEdit && (
             <button aria-label={`edit ${t.name}`} onClick={() => onEdit(t)}>edit</button>
           )}

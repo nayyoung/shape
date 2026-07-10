@@ -13,9 +13,19 @@ const report: Report = {
 test('renders counts and patterns with weekly header', () => {
   render(<ReportScreen report={report} onContinue={() => {}} />)
   expect(screen.getByText('This week')).toBeInTheDocument()
-  expect(screen.getByText(/5 of 7 days logged/)).toBeInTheDocument()
+  const days = screen.getByText(/days logged/)
+  expect(days).toHaveTextContent('5 days logged')
+  expect(days).not.toHaveTextContent(/of 7/)
   expect(screen.getByText(/Standard ×4/)).toBeInTheDocument()
   expect(screen.getByText(/Deep Work: mostly dragged/)).toBeInTheDocument()
+})
+
+test('weekly report copy carries no denominator or deficit framing', () => {
+  render(<ReportScreen report={report} onContinue={() => {}} />)
+  const body = document.body.textContent ?? ''
+  for (const word of [' of 7', 'missed', 'only', 'streak', 'expected', '%']) {
+    expect(body).not.toContain(word)
+  }
 })
 
 test('first-light header and continue button', async () => {

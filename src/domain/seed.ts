@@ -1,8 +1,9 @@
-import type { Template } from '../types'
+import type { Block, Template } from '../types'
 
-const block = (label: string): { id: string; label: string } => ({
+const block = (label: string): Block => ({
   id: `${label}-${Math.random().toString(36).slice(2, 9)}`,
   label,
+  subActions: [],
 })
 
 export const SEED_TEMPLATES: Template[] = [

@@ -4,10 +4,11 @@ import userEvent from '@testing-library/user-event'
 import { SettingsScreen } from './SettingsScreen'
 import type { AppState } from '../types'
 
-const base = { id: 1 as const, lastReportDate: null, firstLightShown: false, notificationsEnabled: false }
+const base = { id: 1 as const, lastReportDate: null, firstLightShown: false,
+  notificationsEnabled: false, reminderTime: null }
 
 const appState: AppState = { id: 1, dayRolloverHour: 4, lastReportDate: null,
-  firstLightShown: false, notificationsEnabled: false }
+  firstLightShown: false, notificationsEnabled: false, reminderTime: null }
 
 test('changing rollover hour patches state', async () => {
   const onPatch = vi.fn()
