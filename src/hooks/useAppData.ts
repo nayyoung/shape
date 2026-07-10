@@ -2,10 +2,13 @@ import { useCallback, useEffect, useState } from 'react'
 import type { AppState, Chip, DayLog, Template } from '../types'
 import { dayKey } from '../domain/dayKey'
 import { deriveDayState, type DayState } from '../domain/dayState'
-import { computeReport, isReportDue, reportWindow, type Report } from '../domain/reports'
+import {
+  computeReport, isReportDue, periodDayOrdinal, reportWindow, type Report,
+} from '../domain/reports'
 import { ensureSeeded, listTemplates, saveTemplate as saveT, deleteTemplate } from '../db/templates'
-import { getDayLog, commitDay, setBlockChips, committedCount, allDayLogs } from '../db/dayLogs'
+import { getDayLog, commitDay, setBlockChips, closeDayLog, allDayLogs } from '../db/dayLogs'
 import { getAppState, patchAppState, DEFAULT_APP_STATE } from '../db/appState'
+import { writeAutoBackup } from '../db/backup'
 
 const defaultNow = () => new Date()
 
@@ -15,6 +18,7 @@ export function useAppData(now: () => Date = defaultNow) {
   const [todayLog, setTodayLog] = useState<DayLog | undefined>(undefined)
   const [appState, setAppState] = useState<AppState | null>(null)
   const [dueReport, setDueReport] = useState<Report | null>(null)
+  const [dayOrdinal, setDayOrdinal] = useState(0)
   const [error, setError] = useState<Error | null>(null)
 
   const guard = useCallback(async (fn: () => Promise<void>) => {
@@ -31,14 +35,18 @@ export function useAppData(now: () => Date = defaultNow) {
       const state = await getAppState()
       const key = dayKey(now(), state.dayRolloverHour)
       const log = await getDayLog(key)
-      const count = await committedCount()
+      const logs = await allDayLogs()
+      const count = logs.filter((l) => l.committed).length
       const due = isReportDue(state, count, key)
       if (due && !log?.committed) {
-        const window = reportWindow(state, await allDayLogs())
-        setDueReport(computeReport(due, window))
+        // Snapshot before surfacing the report — a period boundary is exactly
+        // where a bounded-loss guarantee matters (CR-07).
+        await writeAutoBackup(key, now().getTime())
+        setDueReport(computeReport(due, reportWindow(state, logs)))
       } else {
         setDueReport(null)
       }
+      setDayOrdinal(periodDayOrdinal(logs, state.lastReportDate))
       setTemplates(await listTemplates())
       setTodayLog(log)
       setAppState(state)
@@ -69,6 +77,16 @@ export function useAppData(now: () => Date = defaultNow) {
     })
   }, [now, guard])
 
+  const closeDay = useCallback(
+    async (entries: { blockId: string; chips: Chip[]; note?: string }[]) => {
+      await guard(async () => {
+        const state = await getAppState()
+        const key = dayKey(now(), state.dayRolloverHour)
+        await closeDayLog(key, entries)
+        setTodayLog(await getDayLog(key))
+      })
+    }, [now, guard])
+
   const dismissReport = useCallback(async () => {
     await guard(async () => {
       if (!dueReport || !appState) return
@@ -92,9 +110,9 @@ export function useAppData(now: () => Date = defaultNow) {
   const dayState: DayState = deriveDayState(todayLog)
 
   return {
-    loading, dayState, templates, todayLog, dueReport, error,
+    loading, dayState, templates, todayLog, dueReport, dayOrdinal, error,
     appState: appState ?? DEFAULT_APP_STATE,
-    commit, logBlock, saveTemplate, removeTemplate, dismissReport,
+    commit, logBlock, closeDay, saveTemplate, removeTemplate, dismissReport,
     patchState, refresh: load,
   }
 }

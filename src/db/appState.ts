@@ -3,12 +3,13 @@ import { db } from './db'
 
 export const DEFAULT_APP_STATE: AppState = {
   id: 1, dayRolloverHour: 4, lastReportDate: null,
-  firstLightShown: false, notificationsEnabled: false,
+  firstLightShown: false, notificationsEnabled: false, reminderTime: null,
 }
 
 export async function getAppState(): Promise<AppState> {
   const existing = await db.appState.get(1)
-  if (existing) return existing
+  // Backfill fields added after a row was first written (e.g. reminderTime).
+  if (existing) return { ...DEFAULT_APP_STATE, ...existing }
   await db.appState.put(DEFAULT_APP_STATE)
   return DEFAULT_APP_STATE
 }

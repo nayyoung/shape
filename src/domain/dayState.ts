@@ -12,6 +12,8 @@ export function buildCommit(dayKey: string, template: Template, now: number): Da
     templateName: template.name,
     committed: true,
     committedAt: now,
-    blocks: template.blocks.map((b) => ({ blockId: b.id, label: b.label, chips: [] })),
+    blocks: template.blocks.map((b) => ({
+      blockId: b.id, label: b.label, chips: [], subActions: b.subActions ?? [],
+    })),
   }
 }

@@ -8,6 +8,17 @@ export interface Report {
   patterns: BlockPattern[]
 }
 
+/**
+ * Ordinal of the current day within the active report period (CR-06): the count
+ * of committed days since the last report. Descriptive presence only — it
+ * answers "am I still doing this?", never "am I doing it well?".
+ */
+export function periodDayOrdinal(logs: DayLog[], lastReportDate: string | null): number {
+  return logs.filter(
+    (l) => l.committed && (lastReportDate === null || l.dayKey > lastReportDate),
+  ).length
+}
+
 export function daysBetween(aKey: string, bKey: string): number {
   const a = new Date(aKey + 'T00:00:00')
   const b = new Date(bKey + 'T00:00:00')

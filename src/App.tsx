@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAppData } from './hooks/useAppData'
 import { SetupScreen } from './screens/SetupScreen'
 import { LiveScreen } from './screens/LiveScreen'
@@ -6,11 +6,21 @@ import { ReportScreen } from './screens/ReportScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { ErrorFallback } from './components/ErrorFallback'
 import { exportData, importData } from './db/transfer'
+import { listAutoBackups, restoreAutoBackup } from './db/backup'
+import { scheduleMorningPrompt } from './notifications/morningPrompt'
 
 export default function App() {
   const data = useAppData()
   const [showSettings, setShowSettings] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // The one and only notification surface (CR-09): a single daily morning
+  // prompt, cancelled the moment the day is committed.
+  const { notificationsEnabled, reminderTime } = data.appState
+  const committed = data.dayState === 'LIVE'
+  useEffect(() => scheduleMorningPrompt(
+    { enabled: notificationsEnabled, reminderTime, committed }),
+    [notificationsEnabled, reminderTime, committed])
 
   const shownError = error ?? (data.error ? data.error.message ?? String(data.error) : null)
   if (shownError) return <ErrorFallback message={shownError} />
@@ -43,6 +53,17 @@ export default function App() {
         <SettingsScreen
           appState={data.appState} onPatch={data.patchState}
           onExport={handleExport} onImport={handleImport}
+          listBackups={listAutoBackups}
+          onRestore={async (id) => {
+            if (!confirm('Restore replaces all data with this backup. Continue?')) return
+            try {
+              await restoreAutoBackup(id)
+              await data.refresh()
+              setShowSettings(false)
+            } catch (e) {
+              setError(e instanceof Error ? e.message : 'restore failed')
+            }
+          }}
         />
       </>
     )
@@ -51,7 +72,10 @@ export default function App() {
   const screen = data.dueReport ? (
     <ReportScreen report={data.dueReport} onContinue={data.dismissReport} />
   ) : data.dayState === 'LIVE' && data.todayLog ? (
-    <LiveScreen log={data.todayLog} onLog={data.logBlock} />
+    <LiveScreen
+      log={data.todayLog} dayOrdinal={data.dayOrdinal}
+      onLog={data.logBlock} onCloseDay={data.closeDay}
+    />
   ) : (
     <SetupScreen
       templates={data.templates} onCommit={data.commit} onSaveTemplate={data.saveTemplate}

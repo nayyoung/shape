@@ -10,11 +10,7 @@ export function ReportScreen(
   return (
     <main style={{ padding: '1.5rem' }}>
       <h1>{header}</h1>
-      <p>
-        {report.kind === 'first-light'
-          ? `${report.daysLogged} days logged`
-          : `${report.daysLogged} of 7 days logged`}
-      </p>
+      <p>{report.daysLogged} days logged</p>
       {counts && <p>{counts}</p>}
       <ul style={{ listStyle: 'none', padding: 0 }}>
         {report.patterns

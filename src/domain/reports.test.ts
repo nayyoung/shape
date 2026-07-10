@@ -1,8 +1,8 @@
-import { isReportDue, computeReport, reportWindow, daysBetween } from './reports'
+import { isReportDue, computeReport, reportWindow, daysBetween, periodDayOrdinal } from './reports'
 import type { AppState, DayLog } from '../types'
 
 const base: AppState = { id: 1, dayRolloverHour: 4, lastReportDate: null,
-  firstLightShown: false, notificationsEnabled: false }
+  firstLightShown: false, notificationsEnabled: false, reminderTime: null }
 
 const log = (dayKey: string, templateName: string,
   blocks: { label: string; chips: string[] }[]): DayLog => ({
@@ -43,4 +43,29 @@ test('computeReport counts templates and finds modal chip per block label', () =
   expect(r.daysLogged).toBe(3)
   expect(r.templateCounts).toEqual({ Standard: 2, Wash: 1 })
   expect(r.patterns.find((p) => p.label === 'Deep Work')?.modalChip).toBe('dragged')
+})
+
+test('periodDayOrdinal counts committed days since the last report (CR-06)', () => {
+  const logs = [
+    log('2026-07-09', 'Standard', []),
+    log('2026-07-11', 'Wash', []),
+    log('2026-07-12', 'Standard', []),
+  ]
+  // No prior report: every committed day counts.
+  expect(periodDayOrdinal(logs, null)).toBe(3)
+  // Since the 9th: only the 11th and 12th are in the current period.
+  expect(periodDayOrdinal(logs, '2026-07-09')).toBe(2)
+})
+
+test('report output contains no reference to sub-actions (CR-01)', () => {
+  const logs: DayLog[] = [{
+    dayKey: '2026-07-10', templateName: 'Standard', committed: true, committedAt: 0,
+    blocks: [{
+      blockId: 'a', label: 'Morning wash', chips: ['flowed'],
+      subActions: [{ id: 's1', label: 'detangle' }],
+    }],
+  }]
+  const r = computeReport('weekly', logs)
+  expect(JSON.stringify(r)).not.toContain('subAction')
+  expect(JSON.stringify(r)).not.toContain('detangle')
 })

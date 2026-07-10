@@ -1,11 +1,95 @@
+/*
+ * DAY/OS design language ported onto Shape: monochrome surface with a single
+ * orange accent, condensed Archivo Narrow type, and a quiet tick strip. The
+ * accent is load-bearing and rationed — primary actions and the current
+ * selection only. It is deliberately absent from descriptive surfaces (the
+ * presence line, hints) so nothing reads as a score.
+ */
 :root {
-  --bg: #111111; --fg: #eeeeee; --muted: #888888; --line: #333333;
+  --bg: #111111;
+  --fg: #eeeeee;
+  --muted: #888888;
+  --line: #333333;
+  --accent: #ff5a1f;        /* single orange accent */
+  --accent-ink: #111111;    /* text on accent */
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
 body {
-  margin: 0; background: var(--bg); color: var(--fg);
-  font: 16px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.5 'Archivo Narrow', 'Roboto Condensed', 'Helvetica Neue', system-ui, sans-serif;
+  letter-spacing: 0.01em;
   -webkit-font-smoothing: antialiased;
 }
+
+h1, h2, h3 { font-weight: 600; letter-spacing: 0.02em; }
+
+/* Tick strip — a fixed, non-interactive ruled edge along the top. */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  height: 6px;
+  background-image: repeating-linear-gradient(
+    to right, var(--line) 0 1px, transparent 1px 8px
+  );
+  pointer-events: none;
+  z-index: 10;
+}
+
+button {
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 0.4rem 0.7rem;
+  cursor: pointer;
+}
+button:hover { border-color: var(--muted); }
+/* Keep glyph controls (arrows, ✕) monochrome so the accent stays rationed. */
+button { font-variant-emoji: text; }
+
+/* Selected chips carry the single accent. */
+button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Primary commitments: the day-shaping and day-closing gestures carry the
+ * single accent. Everything else stays monochrome. */
+.commit {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.close-day {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+input {
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 0.3rem 0.4rem;
+}
+
+/* Descriptive presence line (CR-06): muted, accent prohibited. */
+.presence {
+  color: var(--muted);
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+  margin: 0 0 0.5rem;
+}
+
+.hint { color: var(--muted); font-size: 0.85rem; }
+
+.substeps { list-style: none; padding-left: 1rem; color: var(--muted); }
+.substeps label { display: flex; gap: 0.5rem; align-items: center; }
