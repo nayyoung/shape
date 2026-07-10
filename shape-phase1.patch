@@ -1,0 +1,1331 @@
+From b34c0c3aa71ef03d6f57aff36978820920fcea18 Mon Sep 17 00:00:00 2001
+From: Micah <micah@local>
+Date: Fri, 10 Jul 2026 00:40:06 +0000
+Subject: [PATCH 1/7] CR-02: remove 'of 7' denominator from weekly report
+
+No denominators, expected-counts, or deficit framing anywhere in report copy.
+Copy audit: ReportScreen and computeReport output shape checked; only
+remaining 'failed' string is a console.error in backups (not user-facing).
+---
+ src/screens/ReportScreen.test.tsx | 4 +++-
+ src/screens/ReportScreen.tsx      | 6 +-----
+ 2 files changed, 4 insertions(+), 6 deletions(-)
+
+diff --git a/src/screens/ReportScreen.test.tsx b/src/screens/ReportScreen.test.tsx
+index 96b2895..d2301af 100644
+--- a/src/screens/ReportScreen.test.tsx
++++ b/src/screens/ReportScreen.test.tsx
+@@ -13,7 +13,9 @@ const report: Report = {
+ test('renders counts and patterns with weekly header', () => {
+   render(<ReportScreen report={report} onContinue={() => {}} />)
+   expect(screen.getByText('This week')).toBeInTheDocument()
+-  expect(screen.getByText(/5 of 7 days logged/)).toBeInTheDocument()
++  const daysLogged = screen.getByText(/days logged/)
++  expect(daysLogged).toHaveTextContent('5 days logged')
++  expect(daysLogged).not.toHaveTextContent(/of 7/) // CR-02: no denominators, no deficit framing
+   expect(screen.getByText(/Standard ×4/)).toBeInTheDocument()
+   expect(screen.getByText(/Deep Work: mostly dragged/)).toBeInTheDocument()
+ })
+diff --git a/src/screens/ReportScreen.tsx b/src/screens/ReportScreen.tsx
+index d3f303a..d273f17 100644
+--- a/src/screens/ReportScreen.tsx
++++ b/src/screens/ReportScreen.tsx
+@@ -10,11 +10,7 @@ export function ReportScreen(
+   return (
+     <main style={{ padding: '1.5rem' }}>
+       <h1>{header}</h1>
+-      <p>
+-        {report.kind === 'first-light'
+-          ? `${report.daysLogged} days logged`
+-          : `${report.daysLogged} of 7 days logged`}
+-      </p>
++      <p>{report.daysLogged} days logged</p>
+       {counts && <p>{counts}</p>}
+       <ul style={{ listStyle: 'none', padding: 0 }}>
+         {report.patterns
+-- 
+2.43.0
+
+
+From 09bafd265b6ecb69edcf1f210089c143a21f3194 Mon Sep 17 00:00:00 2001
+From: Micah <micah@local>
+Date: Fri, 10 Jul 2026 00:40:06 +0000
+Subject: [PATCH 2/7] Schema v2 foundation (additive-only) for CR-01/04/07/09
+
+- Block.subActions, LoggedBlock.subActions snapshot (CR-01)
+- DayLog.closedAt (CR-04)
+- AutoBackup type + backups table (CR-07)
+- AppState.promptHour, default 8 (CR-09)
+- Dexie v2 upgrade: templates default subActions [], appState promptHour.
+Reverts are non-destructive per CR convention.
+---
+ src/db/appState.ts |  4 ++--
+ src/db/db.ts       | 18 +++++++++++++++++-
+ src/types.ts       | 23 ++++++++++++++++++++++-
+ 3 files changed, 41 insertions(+), 4 deletions(-)
+
+diff --git a/src/db/appState.ts b/src/db/appState.ts
+index 4c48976..7719d4c 100644
+--- a/src/db/appState.ts
++++ b/src/db/appState.ts
+@@ -3,12 +3,12 @@ import { db } from './db'
+ 
+ export const DEFAULT_APP_STATE: AppState = {
+   id: 1, dayRolloverHour: 4, lastReportDate: null,
+-  firstLightShown: false, notificationsEnabled: false,
++  firstLightShown: false, notificationsEnabled: false, promptHour: 8,
+ }
+ 
+ export async function getAppState(): Promise<AppState> {
+   const existing = await db.appState.get(1)
+-  if (existing) return existing
++  if (existing) return { ...DEFAULT_APP_STATE, ...existing }
+   await db.appState.put(DEFAULT_APP_STATE)
+   return DEFAULT_APP_STATE
+ }
+diff --git a/src/db/db.ts b/src/db/db.ts
+index da9f385..a0d39cc 100644
+--- a/src/db/db.ts
++++ b/src/db/db.ts
+@@ -1,10 +1,11 @@
+ import Dexie, { type Table } from 'dexie'
+-import type { AppState, DayLog, Template } from '../types'
++import type { AppState, AutoBackup, DayLog, Template } from '../types'
+ 
+ export class ShapeDB extends Dexie {
+   templates!: Table<Template, string>
+   dayLogs!: Table<DayLog, string>
+   appState!: Table<AppState, number>
++  backups!: Table<AutoBackup, number>
+ 
+   constructor() {
+     super('shape')
+@@ -13,6 +14,21 @@ export class ShapeDB extends Dexie {
+       dayLogs: 'dayKey, committed',
+       appState: 'id',
+     })
++    // v2 — CR-01 (subActions default), CR-07 (backups table), CR-09 (promptHour default).
++    // Additive-only by convention: reverts are non-destructive.
++    this.version(2).stores({
++      templates: 'id, name, archived',
++      dayLogs: 'dayKey, committed',
++      appState: 'id',
++      backups: '++id, createdAt',
++    }).upgrade(async (tx) => {
++      await tx.table('templates').toCollection().modify((t: Template) => {
++        t.blocks = t.blocks.map((b) => ({ ...b, subActions: b.subActions ?? [] }))
++      })
++      await tx.table('appState').toCollection().modify((s: AppState) => {
++        if (typeof s.promptHour !== 'number') s.promptHour = 8
++      })
++    })
+   }
+ }
+ 
+diff --git a/src/types.ts b/src/types.ts
+index 5bfacf1..3a94dd6 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -1,6 +1,14 @@
+ export type Chip = 'flowed' | 'dragged' | 'swapped' | "didn't start" | 'interrupted'
+ 
+-export interface Block { id: string; label: string }
++/** CR-01: granular action inside a block. Reference material, not a tracked task. */
++export interface SubAction { id: string; label: string }
++
++export interface Block {
++  id: string
++  label: string
++  /** CR-01: hidden by default; edited in SETUP only; never counted or reported. */
++  subActions?: SubAction[]
++}
+ 
+ export interface Template {
+   id: string
+@@ -14,6 +22,8 @@ export interface LoggedBlock {
+   label: string
+   chips: Chip[]
+   note?: string
++  /** CR-01: label snapshot for in-day display. Check state is in-memory only and is never persisted. */
++  subActions?: string[]
+ }
+ 
+ export interface DayLog {
+@@ -22,6 +32,8 @@ export interface DayLog {
+   blocks: LoggedBlock[]
+   committed: boolean
+   committedAt: number
++  /** CR-04: set by the close-the-day sheet. Descriptive timestamp only — never referenced by reports. */
++  closedAt?: number
+ }
+ 
+ export interface AppState {
+@@ -30,4 +42,13 @@ export interface AppState {
+   lastReportDate: string | null
+   firstLightShown: boolean
+   notificationsEnabled: boolean
++  /** CR-09: local hour (0-23) for the single daily "What shape is today?" prompt. */
++  promptHour: number
++}
++
++/** CR-07: rotating automatic backup written at report generation. */
++export interface AutoBackup {
++  id?: number
++  createdAt: number
++  payload: string          // JSON string of transfer.Backup
+ }
+-- 
+2.43.0
+
+
+From e7cfdb907639222ff72dc8409228f02039c7cb68 Mon Sep 17 00:00:00 2001
+From: Micah <micah@local>
+Date: Fri, 10 Jul 2026 00:40:06 +0000
+Subject: [PATCH 3/7] CR-07 + CR-09: automatic period-boundary backup; single
+ morning prompt
+
+CR-07: writeAutoBackup fires silently at report generation, rotation keeps 3,
+restore path in Settings, round-trips through importData.
+CR-09: one scheduled local notification (sole call site), fires only if today
+is uncommitted; Settings copy documents iOS PWA limitation + Shortcuts fallback.
+(App.tsx and useAppData wiring shared between these two items.)
+---
+ src/App.tsx                         | 25 +++++++++++-
+ src/db/backups.test.ts              | 34 ++++++++++++++++
+ src/db/backups.ts                   | 30 ++++++++++++++
+ src/hooks/useAppData.ts             | 25 +++++++++---
+ src/screens/SettingsScreen.test.tsx | 12 +++---
+ src/screens/SettingsScreen.tsx      | 63 ++++++++++++++++++++++++++---
+ 6 files changed, 172 insertions(+), 17 deletions(-)
+ create mode 100644 src/db/backups.test.ts
+ create mode 100644 src/db/backups.ts
+
+diff --git a/src/App.tsx b/src/App.tsx
+index b3018fc..618ddf0 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -6,12 +6,31 @@ import { ReportScreen } from './screens/ReportScreen'
+ import { SettingsScreen } from './screens/SettingsScreen'
+ import { ErrorFallback } from './components/ErrorFallback'
+ import { exportData, importData } from './db/transfer'
++import { scheduleMorningPrompt } from './notifications'
++import { getAppState } from './db/appState'
++import { getDayLog } from './db/dayLogs'
++import { dayKey } from './domain/dayKey'
++import { useEffect } from 'react'
+ 
+ export default function App() {
+   const data = useAppData()
+   const [showSettings, setShowSettings] = useState(false)
+   const [error, setError] = useState<string | null>(null)
+ 
++  // CR-09: the single daily prompt. Re-armed whenever settings change.
++  const { notificationsEnabled, promptHour } = data.appState
++  useEffect(() => {
++    scheduleMorningPrompt({
++      enabled: notificationsEnabled,
++      promptHour,
++      isTodayCommitted: async () => {
++        const state = await getAppState()
++        const log = await getDayLog(dayKey(new Date(), state.dayRolloverHour))
++        return Boolean(log?.committed)
++      },
++    })
++  }, [notificationsEnabled, promptHour])
++
+   const shownError = error ?? (data.error ? data.error.message ?? String(data.error) : null)
+   if (shownError) return <ErrorFallback message={shownError} />
+   if (data.loading) return <main style={{ padding: '1.5rem' }}>…</main>
+@@ -43,6 +62,7 @@ export default function App() {
+         <SettingsScreen
+           appState={data.appState} onPatch={data.patchState}
+           onExport={handleExport} onImport={handleImport}
++          onRefresh={data.refresh}
+         />
+       </>
+     )
+@@ -51,7 +71,10 @@ export default function App() {
+   const screen = data.dueReport ? (
+     <ReportScreen report={data.dueReport} onContinue={data.dismissReport} />
+   ) : data.dayState === 'LIVE' && data.todayLog ? (
+-    <LiveScreen log={data.todayLog} onLog={data.logBlock} />
++    <LiveScreen
++      log={data.todayLog} dayOrdinal={data.dayOrdinal}
++      onLog={data.logBlock} onCloseDay={data.closeToday}
++    />
+   ) : (
+     <SetupScreen
+       templates={data.templates} onCommit={data.commit} onSaveTemplate={data.saveTemplate}
+diff --git a/src/db/backups.test.ts b/src/db/backups.test.ts
+new file mode 100644
+index 0000000..3511b80
+--- /dev/null
++++ b/src/db/backups.test.ts
+@@ -0,0 +1,34 @@
++import { beforeEach, expect, test } from 'vitest'
++import { db } from './db'
++import { writeAutoBackup, listAutoBackups, parseAutoBackup, BACKUPS_KEPT } from './backups'
++import { importData } from './transfer'
++
++beforeEach(async () => {
++  await db.templates.clear(); await db.dayLogs.clear()
++  await db.appState.clear(); await db.backups.clear()
++})
++
++// CR-07
++test('rotation keeps only the most recent backups', async () => {
++  for (let i = 0; i < 5; i++) await writeAutoBackup(1000 + i)
++  const kept = await listAutoBackups()
++  expect(kept).toHaveLength(BACKUPS_KEPT)
++  expect(kept[0].createdAt).toBe(1004)
++  expect(kept[kept.length - 1].createdAt).toBe(1002)
++})
++
++test('backup content round-trips through importData', async () => {
++  await db.templates.put({ id: 't1', name: 'Standard', archived: false,
++    blocks: [{ id: 'a', label: 'Deep Work', subActions: [{ id: 's1', label: 'open the doc' }] }] })
++  await db.dayLogs.put({ dayKey: '2026-07-09', templateName: 'Standard', committed: true,
++    committedAt: 1, blocks: [{ blockId: 'a', label: 'Deep Work', chips: ['flowed'] }] })
++  await writeAutoBackup(2000)
++
++  await db.templates.clear(); await db.dayLogs.clear()
++  const [backup] = await listAutoBackups()
++  await importData(parseAutoBackup(backup))
++
++  expect(await db.templates.count()).toBe(1)
++  const log = await db.dayLogs.get('2026-07-09')
++  expect(log?.blocks[0].chips).toEqual(['flowed'])
++})
+diff --git a/src/db/backups.ts b/src/db/backups.ts
+new file mode 100644
+index 0000000..5f50c74
+--- /dev/null
++++ b/src/db/backups.ts
+@@ -0,0 +1,30 @@
++import { db } from './db'
++import { exportData, type Backup } from './transfer'
++import type { AutoBackup } from '../types'
++
++export const BACKUPS_KEPT = 3
++
++/**
++ * CR-07: silent automatic backup at report generation.
++ * Failure is silent to the user (console only) — the report must still render.
++ * Rotation keeps the most recent BACKUPS_KEPT snapshots, bounding loss at one period.
++ */
++export async function writeAutoBackup(now: number): Promise<void> {
++  try {
++    const payload = JSON.stringify(await exportData())
++    await db.backups.add({ createdAt: now, payload })
++    const all = await db.backups.orderBy('createdAt').reverse().toArray()
++    const stale = all.slice(BACKUPS_KEPT)
++    if (stale.length) await db.backups.bulkDelete(stale.map((b) => b.id!))
++  } catch (e) {
++    console.error('auto-backup failed', e)
++  }
++}
++
++export async function listAutoBackups(): Promise<AutoBackup[]> {
++  return db.backups.orderBy('createdAt').reverse().toArray()
++}
++
++export function parseAutoBackup(b: AutoBackup): Backup {
++  return JSON.parse(b.payload) as Backup
++}
+diff --git a/src/hooks/useAppData.ts b/src/hooks/useAppData.ts
+index 0164c0c..fed9c75 100644
+--- a/src/hooks/useAppData.ts
++++ b/src/hooks/useAppData.ts
+@@ -4,7 +4,9 @@ import { dayKey } from '../domain/dayKey'
+ import { deriveDayState, type DayState } from '../domain/dayState'
+ import { computeReport, isReportDue, reportWindow, type Report } from '../domain/reports'
+ import { ensureSeeded, listTemplates, saveTemplate as saveT, deleteTemplate } from '../db/templates'
+-import { getDayLog, commitDay, setBlockChips, committedCount, allDayLogs } from '../db/dayLogs'
++import { getDayLog, commitDay, setBlockChips, committedCount, allDayLogs, closeDay as closeD } from '../db/dayLogs'
++import { writeAutoBackup } from '../db/backups'
++import { periodDayOrdinal } from '../domain/presence'
+ import { getAppState, patchAppState, DEFAULT_APP_STATE } from '../db/appState'
+ 
+ const defaultNow = () => new Date()
+@@ -15,6 +17,7 @@ export function useAppData(now: () => Date = defaultNow) {
+   const [todayLog, setTodayLog] = useState<DayLog | undefined>(undefined)
+   const [appState, setAppState] = useState<AppState | null>(null)
+   const [dueReport, setDueReport] = useState<Report | null>(null)
++  const [dayOrdinal, setDayOrdinal] = useState(1)
+   const [error, setError] = useState<Error | null>(null)
+ 
+   const guard = useCallback(async (fn: () => Promise<void>) => {
+@@ -33,12 +36,15 @@ export function useAppData(now: () => Date = defaultNow) {
+       const log = await getDayLog(key)
+       const count = await committedCount()
+       const due = isReportDue(state, count, key)
++      const logs = await allDayLogs()
+       if (due && !log?.committed) {
+-        const window = reportWindow(state, await allDayLogs())
+-        setDueReport(computeReport(due, window))
++        // CR-07: backup lands at the moment a report is generated — silently.
++        await writeAutoBackup(now().getTime())
++        setDueReport(computeReport(due, reportWindow(state, logs)))
+       } else {
+         setDueReport(null)
+       }
++      setDayOrdinal(periodDayOrdinal(logs, state.lastReportDate, key))
+       setTemplates(await listTemplates())
+       setTodayLog(log)
+       setAppState(state)
+@@ -79,6 +85,15 @@ export function useAppData(now: () => Date = defaultNow) {
+     })
+   }, [dueReport, appState, now, load, guard])
+ 
++  const closeToday = useCallback(async (chips: Record<string, Chip[]>) => {
++    await guard(async () => {
++      const state = await getAppState()
++      const key = dayKey(now(), state.dayRolloverHour)
++      await closeD(key, chips, now().getTime())
++      setTodayLog(await getDayLog(key))
++    })
++  }, [now, guard])
++
+   const saveTemplate = useCallback(async (t: Template) => {
+     await guard(async () => { await saveT(t); await load() })
+   }, [load, guard])
+@@ -92,9 +107,9 @@ export function useAppData(now: () => Date = defaultNow) {
+   const dayState: DayState = deriveDayState(todayLog)
+ 
+   return {
+-    loading, dayState, templates, todayLog, dueReport, error,
++    loading, dayState, templates, todayLog, dueReport, error, dayOrdinal,
+     appState: appState ?? DEFAULT_APP_STATE,
+-    commit, logBlock, saveTemplate, removeTemplate, dismissReport,
++    commit, logBlock, closeToday, saveTemplate, removeTemplate, dismissReport,
+     patchState, refresh: load,
+   }
+ }
+diff --git a/src/screens/SettingsScreen.test.tsx b/src/screens/SettingsScreen.test.tsx
+index 6ded85c..5b3c3d8 100644
+--- a/src/screens/SettingsScreen.test.tsx
++++ b/src/screens/SettingsScreen.test.tsx
+@@ -4,15 +4,15 @@ import userEvent from '@testing-library/user-event'
+ import { SettingsScreen } from './SettingsScreen'
+ import type { AppState } from '../types'
+ 
+-const base = { id: 1 as const, lastReportDate: null, firstLightShown: false, notificationsEnabled: false }
++const base = { id: 1 as const, lastReportDate: null, firstLightShown: false, notificationsEnabled: false, promptHour: 8 }
+ 
+ const appState: AppState = { id: 1, dayRolloverHour: 4, lastReportDate: null,
+-  firstLightShown: false, notificationsEnabled: false }
++  firstLightShown: false, notificationsEnabled: false, promptHour: 8 }
+ 
+ test('changing rollover hour patches state', async () => {
+   const onPatch = vi.fn()
+   render(<SettingsScreen appState={appState} onPatch={onPatch}
+-    onExport={() => {}} onImport={() => {}} />)
++    onExport={() => {}} onImport={() => {}} onRefresh={async () => {}} />)
+   const input = screen.getByLabelText(/rollover hour/i)
+   await userEvent.clear(input)
+   await userEvent.type(input, '6')
+@@ -22,15 +22,15 @@ test('changing rollover hour patches state', async () => {
+ test('export button triggers export; warning text is shown', async () => {
+   const onExport = vi.fn()
+   render(<SettingsScreen appState={appState} onPatch={() => {}}
+-    onExport={onExport} onImport={() => {}} />)
++    onExport={onExport} onImport={() => {}} onRefresh={async () => {}} />)
+   await userEvent.click(screen.getByRole('button', { name: /export/i }))
+   expect(onExport).toHaveBeenCalled()
+   expect(screen.getByText(/import replaces all data/i)).toBeInTheDocument()
+ })
+ 
+ test('reflects external appState changes (e.g. after import)', () => {
+-  const { rerender } = render(<SettingsScreen appState={{ ...base, dayRolloverHour: 4 }} onPatch={() => {}} onExport={() => {}} onImport={() => {}} />)
++  const { rerender } = render(<SettingsScreen appState={{ ...base, dayRolloverHour: 4 }} onPatch={() => {}} onExport={() => {}} onImport={() => {}} onRefresh={async () => {}} />)
+   expect(screen.getByLabelText(/rollover hour/i)).toHaveValue(4)
+-  rerender(<SettingsScreen appState={{ ...base, dayRolloverHour: 7 }} onPatch={() => {}} onExport={() => {}} onImport={() => {}} />)
++  rerender(<SettingsScreen appState={{ ...base, dayRolloverHour: 7 }} onPatch={() => {}} onExport={() => {}} onImport={() => {}} onRefresh={async () => {}} />)
+   expect(screen.getByLabelText(/rollover hour/i)).toHaveValue(7)
+ })
+diff --git a/src/screens/SettingsScreen.tsx b/src/screens/SettingsScreen.tsx
+index e81d212..09c9be2 100644
+--- a/src/screens/SettingsScreen.tsx
++++ b/src/screens/SettingsScreen.tsx
+@@ -1,13 +1,35 @@
+ import { useState, useEffect } from 'react'
+-import type { AppState } from '../types'
++import type { AppState, AutoBackup } from '../types'
++import { listAutoBackups, parseAutoBackup } from '../db/backups'
++import { importData } from '../db/transfer'
++import { requestPermission } from '../notifications'
+ 
+ export function SettingsScreen(
+-  { appState, onPatch, onExport, onImport }:
++  { appState, onPatch, onExport, onImport, onRefresh }:
+   { appState: AppState; onPatch: (p: Partial<AppState>) => void;
+-    onExport: () => void; onImport: (file: File) => void },
++    onExport: () => void; onImport: (file: File) => void; onRefresh: () => Promise<void> },
+ ) {
+   const [hour, setHour] = useState(appState.dayRolloverHour)
++  const [backups, setBackups] = useState<AutoBackup[]>([])
+   useEffect(() => { setHour(appState.dayRolloverHour) }, [appState.dayRolloverHour])
++  useEffect(() => { void listAutoBackups().then(setBackups) }, [])
++
++  const toggleReminder = async (on: boolean) => {
++    if (on) {
++      const granted = await requestPermission()
++      onPatch({ notificationsEnabled: granted })
++    } else {
++      onPatch({ notificationsEnabled: false })
++    }
++  }
++
++  // CR-07: restore path from automatic backups.
++  const restore = async (b: AutoBackup) => {
++    if (!confirm('Restore replaces all current data with this backup. Continue?')) return
++    await importData(parseAutoBackup(b))
++    await onRefresh()
++  }
++
+   return (
+     <main style={{ padding: '1.5rem' }}>
+       <h1>Settings</h1>
+@@ -19,9 +41,26 @@ export function SettingsScreen(
+         />
+       </label>
+       <label>
+-        Daily reminder (coming soon)
+-        <input type="checkbox" disabled checked={appState.notificationsEnabled} readOnly />
++        Morning prompt
++        <input
++          type="checkbox" checked={appState.notificationsEnabled}
++          onChange={(e) => void toggleReminder(e.target.checked)}
++        />
+       </label>
++      {appState.notificationsEnabled && (
++        <label>
++          Prompt hour
++          <input
++            type="number" min={0} max={23} value={appState.promptHour}
++            onChange={(e) => onPatch({ promptHour: Number(e.target.value) })}
++          />
++        </label>
++      )}
++      <p className="muted">
++        One prompt per day, only if the day is unshaped. On an iPhone home-screen
++        install this may not fire when the app is fully closed — a Shortcuts
++        personal automation at the same hour is the dependable route.
++      </p>
+       <button onClick={onExport}>Export my data</button>
+       <label>
+         Import
+@@ -31,6 +70,20 @@ export function SettingsScreen(
+         />
+       </label>
+       <p>Import replaces all data — export a backup first.</p>
++      {backups.length > 0 && (
++        <section>
++          <h2>Automatic backups</h2>
++          <p className="muted">Written each time a report is generated. The three most recent are kept.</p>
++          <ul>
++            {backups.map((b) => (
++              <li key={b.id}>
++                {new Date(b.createdAt).toLocaleString()}{' '}
++                <button onClick={() => void restore(b)}>restore</button>
++              </li>
++            ))}
++          </ul>
++        </section>
++      )}
+     </main>
+   )
+ }
+-- 
+2.43.0
+
+
+From 3d3600df20b364da22f9e43cea18c8a2f9b5bf2d Mon Sep 17 00:00:00 2001
+From: Micah <micah@local>
+Date: Fri, 10 Jul 2026 00:40:06 +0000
+Subject: [PATCH 4/7] CR-06 + CR-09 domain: presence ordinal and prompt
+ scheduling helpers
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+periodDayOrdinal reads committed-day count only, never chips — descriptive
+presence, not evaluation. Prompt helpers pure and tested.
+---
+ src/domain/presence.test.ts | 27 +++++++++++++++++++++
+ src/domain/presence.ts      | 17 +++++++++++++
+ src/domain/prompt.test.ts   | 19 +++++++++++++++
+ src/domain/prompt.ts        | 16 +++++++++++++
+ src/notifications.ts        | 48 +++++++++++++++++++++++++++++++++++++
+ 5 files changed, 127 insertions(+)
+ create mode 100644 src/domain/presence.test.ts
+ create mode 100644 src/domain/presence.ts
+ create mode 100644 src/domain/prompt.test.ts
+ create mode 100644 src/domain/prompt.ts
+ create mode 100644 src/notifications.ts
+
+diff --git a/src/domain/presence.test.ts b/src/domain/presence.test.ts
+new file mode 100644
+index 0000000..68d0f81
+--- /dev/null
++++ b/src/domain/presence.test.ts
+@@ -0,0 +1,27 @@
++import { expect, test } from 'vitest'
++import { periodDayOrdinal } from './presence'
++import type { DayLog } from '../types'
++
++const day = (dayKey: string, committed = true): DayLog =>
++  ({ dayKey, templateName: 'Standard', blocks: [], committed, committedAt: 0 })
++
++// CR-06: descriptive presence — counts committed days in the current period only.
++test('counts committed days since last report, including today', () => {
++  const logs = [day('2026-07-06'), day('2026-07-07'), day('2026-07-09')]
++  expect(periodDayOrdinal(logs, '2026-07-05', '2026-07-09')).toBe(3)
++})
++
++test('excludes days at or before the last report date', () => {
++  const logs = [day('2026-07-05'), day('2026-07-06')]
++  expect(periodDayOrdinal(logs, '2026-07-05', '2026-07-06')).toBe(1)
++})
++
++test('null lastReportDate counts all committed days', () => {
++  const logs = [day('2026-07-01'), day('2026-07-02', false), day('2026-07-03')]
++  expect(periodDayOrdinal(logs, null, '2026-07-03')).toBe(2)
++})
++
++test('never reads chips — a zero-chip day counts identically', () => {
++  const logs = [day('2026-07-08'), day('2026-07-09')]
++  expect(periodDayOrdinal(logs, null, '2026-07-09')).toBe(2)
++})
+diff --git a/src/domain/presence.ts b/src/domain/presence.ts
+new file mode 100644
+index 0000000..ffc826c
+--- /dev/null
++++ b/src/domain/presence.ts
+@@ -0,0 +1,17 @@
++import type { DayLog } from '../types'
++
++/**
++ * CR-06: descriptive presence — the day's ordinal within the current report period.
++ * Counts committed days since lastReportDate (exclusive), including today.
++ * Answers "am I still doing this?" — never "am I doing it well?".
++ * No chip data is read here by design.
++ */
++export function periodDayOrdinal(
++  logs: DayLog[], lastReportDate: string | null, todayKey: string,
++): number {
++  return logs.filter((l) =>
++    l.committed &&
++    l.dayKey <= todayKey &&
++    (lastReportDate === null || l.dayKey > lastReportDate),
++  ).length
++}
+diff --git a/src/domain/prompt.test.ts b/src/domain/prompt.test.ts
+new file mode 100644
+index 0000000..5136d78
+--- /dev/null
++++ b/src/domain/prompt.test.ts
+@@ -0,0 +1,19 @@
++import { expect, test } from 'vitest'
++import { msUntilHour, shouldPrompt } from './prompt'
++
++// CR-09
++test('msUntilHour targets today if hour is ahead', () => {
++  const now = new Date('2026-07-09T06:00:00')
++  expect(msUntilHour(now, 8)).toBe(2 * 3600_000)
++})
++
++test('msUntilHour rolls to tomorrow if hour has passed', () => {
++  const now = new Date('2026-07-09T09:00:00')
++  expect(msUntilHour(now, 8)).toBe(23 * 3600_000)
++})
++
++test('a committed day suppresses the prompt', () => {
++  expect(shouldPrompt(true, true)).toBe(false)
++  expect(shouldPrompt(true, false)).toBe(true)
++  expect(shouldPrompt(false, false)).toBe(false)
++})
+diff --git a/src/domain/prompt.ts b/src/domain/prompt.ts
+new file mode 100644
+index 0000000..a7e24d5
+--- /dev/null
++++ b/src/domain/prompt.ts
+@@ -0,0 +1,16 @@
++/** CR-09: pure scheduling helpers for the single daily morning prompt. */
++
++export const PROMPT_TEXT = 'What shape is today?'
++
++/** ms from `now` until the next occurrence of local `hour`:00. */
++export function msUntilHour(now: Date, hour: number): number {
++  const next = new Date(now)
++  next.setHours(hour, 0, 0, 0)
++  if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1)
++  return next.getTime() - now.getTime()
++}
++
++/** Fires only if enabled and today is uncommitted — a committed day suppresses it. */
++export function shouldPrompt(enabled: boolean, todayCommitted: boolean): boolean {
++  return enabled && !todayCommitted
++}
+diff --git a/src/notifications.ts b/src/notifications.ts
+new file mode 100644
+index 0000000..fa1a74d
+--- /dev/null
++++ b/src/notifications.ts
+@@ -0,0 +1,48 @@
++import { msUntilHour, shouldPrompt, PROMPT_TEXT } from './domain/prompt'
++
++/**
++ * CR-09: one local notification per day, best-effort under PWA constraints.
++ * This is the only notification scheduling call site in the codebase —
++ * all other notification surfaces are prohibited (silent-glance pull model).
++ * Known limitation: fires only while the app/service worker is alive; on iOS
++ * home-screen installs this is unreliable. Settings copy documents the
++ * Shortcuts-automation fallback.
++ */
++
++let timer: ReturnType<typeof setTimeout> | null = null
++
++export async function requestPermission(): Promise<boolean> {
++  if (typeof Notification === 'undefined') return false
++  if (Notification.permission === 'granted') return true
++  if (Notification.permission === 'denied') return false
++  return (await Notification.requestPermission()) === 'granted'
++}
++
++export function cancelMorningPrompt(): void {
++  if (timer) { clearTimeout(timer); timer = null }
++}
++
++export function scheduleMorningPrompt(
++  opts: {
++    enabled: boolean
++    promptHour: number
++    isTodayCommitted: () => Promise<boolean>
++    now?: () => Date
++  },
++): void {
++  cancelMorningPrompt()
++  const now = opts.now ?? (() => new Date())
++  if (!opts.enabled || typeof Notification === 'undefined') return
++  const delay = msUntilHour(now(), opts.promptHour)
++  timer = setTimeout(async () => {
++    try {
++      const committed = await opts.isTodayCommitted()
++      if (shouldPrompt(opts.enabled, committed) && Notification.permission === 'granted') {
++        new Notification('Shape', { body: PROMPT_TEXT, tag: 'morning-prompt' })
++      }
++    } finally {
++      // re-arm for the following day
++      scheduleMorningPrompt(opts)
++    }
++  }, delay)
++}
+-- 
+2.43.0
+
+
+From ecd70a28936730f661a50b67b82e35a04dcfc22c Mon Sep 17 00:00:00 2001
+From: Micah <micah@local>
+Date: Fri, 10 Jul 2026 00:40:06 +0000
+Subject: [PATCH 5/7] CR-04: five-anchor cap and one-pass close-the-day
+
+TemplateEditor blocks additions past 5 with calm copy (no warning framing).
+closeDay applies chips for all blocks in one flow and stamps closedAt, which
+is never read by reports; a zero-chip close is stored identically in shape.
+---
+ src/components/CloseDaySheet.tsx       | 47 ++++++++++++++++++++
+ src/components/TemplateEditor.test.tsx | 25 ++++++++++-
+ src/components/TemplateEditor.tsx      | 60 ++++++++++++++++++++++++--
+ src/db/dayLogs.test.ts                 | 24 +++++++++++
+ src/db/dayLogs.ts                      | 15 +++++++
+ 5 files changed, 167 insertions(+), 4 deletions(-)
+ create mode 100644 src/components/CloseDaySheet.tsx
+
+diff --git a/src/components/CloseDaySheet.tsx b/src/components/CloseDaySheet.tsx
+new file mode 100644
+index 0000000..363b21a
+--- /dev/null
++++ b/src/components/CloseDaySheet.tsx
+@@ -0,0 +1,47 @@
++import { useState } from 'react'
++import type { Chip, DayLog } from '../types'
++import { CHIPS } from '../domain/chips'
++
++/**
++ * CR-04: one-pass day close. All blocks chippable in a single flow, ~30 seconds.
++ * A day closed with zero chips is treated identically to any other day —
++ * there is no lapse framing here or anywhere downstream.
++ */
++export function CloseDaySheet(
++  { log, onClose, onCancel }:
++  { log: DayLog; onClose: (chips: Record<string, Chip[]>) => void; onCancel: () => void },
++) {
++  const [byBlock, setByBlock] = useState<Record<string, Chip[]>>(
++    Object.fromEntries(log.blocks.map((b) => [b.blockId, b.chips])),
++  )
++
++  const toggle = (blockId: string, chip: Chip) =>
++    setByBlock((m) => {
++      const cur = m[blockId] ?? []
++      return { ...m, [blockId]: cur.includes(chip) ? cur.filter((c) => c !== chip) : [...cur, chip] }
++    })
++
++  return (
++    <div>
++      <h2>Close the day</h2>
++      {log.blocks.map((b) => (
++        <section key={b.blockId}>
++          <h3>{b.label}</h3>
++          <div>
++            {CHIPS.map((chip) => (
++              <button
++                key={chip} aria-pressed={(byBlock[b.blockId] ?? []).includes(chip)}
++                aria-label={`${b.label}: ${chip}`}
++                onClick={() => toggle(b.blockId, chip)}
++              >
++                {chip}
++              </button>
++            ))}
++          </div>
++        </section>
++      ))}
++      <button className="primary" onClick={() => onClose(byBlock)}>close the day</button>
++      <button onClick={onCancel}>not yet</button>
++    </div>
++  )
++}
+diff --git a/src/components/TemplateEditor.test.tsx b/src/components/TemplateEditor.test.tsx
+index 12a8406..6e4c856 100644
+--- a/src/components/TemplateEditor.test.tsx
++++ b/src/components/TemplateEditor.test.tsx
+@@ -12,7 +12,30 @@ test('adds a block using injected id generator', async () => {
+   render(<TemplateEditor template={tmpl} onChange={onChange} makeId={() => 'new1'} />)
+   await userEvent.click(screen.getByRole('button', { name: /add block/i }))
+   expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+-    blocks: [...tmpl.blocks, { id: 'new1', label: '' }],
++    blocks: [...tmpl.blocks, { id: 'new1', label: '', subActions: [] }],
++  }))
++})
++
++// CR-04: anchor-block cap with calm copy — no warning framing.
++test('caps blocks at five and shows calm copy instead of add button', () => {
++  const five: Template = { id: 't2', name: 'Full', archived: false,
++    blocks: ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, label: id })) }
++  render(<TemplateEditor template={five} onChange={() => {}} makeId={() => 'x'} />)
++  expect(screen.queryByRole('button', { name: /add block/i })).not.toBeInTheDocument()
++  expect(screen.getByText(/five anchors is a full shape/i)).toBeInTheDocument()
++})
++
++// CR-01: sub-action editing at the template level (SETUP only).
++test('adds a sub-action inside a block', async () => {
++  const onChange = vi.fn()
++  render(<TemplateEditor template={tmpl} onChange={onChange} makeId={() => 'sub1'} />)
++  await userEvent.click(screen.getByRole('button', { name: 'actions for Morning wash' }))
++  await userEvent.click(screen.getByRole('button', { name: /add action/i }))
++  expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
++    blocks: [
++      { id: 'a', label: 'Morning wash', subActions: [{ id: 'sub1', label: '' }] },
++      { id: 'b', label: 'Deep Work' },
++    ],
+   }))
+ })
+ 
+diff --git a/src/components/TemplateEditor.tsx b/src/components/TemplateEditor.tsx
+index f5c114c..e8fbbff 100644
+--- a/src/components/TemplateEditor.tsx
++++ b/src/components/TemplateEditor.tsx
+@@ -1,17 +1,28 @@
+-import type { Block, Template } from '../types'
++import { useState } from 'react'
++import type { Block, SubAction, Template } from '../types'
+ 
+ let counter = 0
+ const defaultMakeId = () => `blk-${counter++}-${performance.now().toString(36)}`
+ 
++/** CR-04: anchor-block cap. */
++export const MAX_BLOCKS = 5
++/** Calm copy — descriptive, not a warning. */
++export const CAP_COPY = 'Five anchors is a full shape. Details can live inside a block.'
++
+ export function TemplateEditor(
+   { template, onChange, makeId = defaultMakeId }:
+   { template: Template; onChange: (t: Template) => void; makeId?: () => string },
+ ) {
++  const [openId, setOpenId] = useState<string | null>(null)
+   const setBlocks = (blocks: Block[]) => onChange({ ...template, blocks })
++  const atCap = template.blocks.length >= MAX_BLOCKS
+ 
+   const renameBlock = (id: string, label: string) =>
+     setBlocks(template.blocks.map((b) => (b.id === id ? { ...b, label } : b)))
+-  const addBlock = () => setBlocks([...template.blocks, { id: makeId(), label: '' }])
++  const addBlock = () => {
++    if (atCap) return
++    setBlocks([...template.blocks, { id: makeId(), label: '', subActions: [] }])
++  }
+   const removeBlock = (id: string) => setBlocks(template.blocks.filter((b) => b.id !== id))
+   const move = (i: number, dir: -1 | 1) => {
+     const j = i + dir
+@@ -21,6 +32,25 @@ export function TemplateEditor(
+     setBlocks(next)
+   }
+ 
++  // CR-01: sub-action editing, SETUP only (this editor is unreachable in LIVE).
++  const setSubs = (blockId: string, subActions: SubAction[]) =>
++    setBlocks(template.blocks.map((b) => (b.id === blockId ? { ...b, subActions } : b)))
++  const subsOf = (b: Block) => b.subActions ?? []
++  const addSub = (b: Block) =>
++    setSubs(b.id, [...subsOf(b), { id: makeId(), label: '' }])
++  const renameSub = (b: Block, id: string, label: string) =>
++    setSubs(b.id, subsOf(b).map((s) => (s.id === id ? { ...s, label } : s)))
++  const removeSub = (b: Block, id: string) =>
++    setSubs(b.id, subsOf(b).filter((s) => s.id !== id))
++  const moveSub = (b: Block, i: number, dir: -1 | 1) => {
++    const subs = subsOf(b)
++    const j = i + dir
++    if (j < 0 || j >= subs.length) return
++    const next = [...subs]
++    ;[next[i], next[j]] = [next[j], next[i]]
++    setSubs(b.id, next)
++  }
++
+   return (
+     <div>
+       <input
+@@ -37,10 +67,34 @@ export function TemplateEditor(
+             <button aria-label={`move ${b.label} up`} onClick={() => move(i, -1)}>↑</button>
+             <button aria-label={`move ${b.label} down`} onClick={() => move(i, 1)}>↓</button>
+             <button aria-label={`remove ${b.label}`} onClick={() => removeBlock(b.id)}>✕</button>
++            <button
++              aria-label={`actions for ${b.label}`} aria-expanded={openId === b.id}
++              onClick={() => setOpenId(openId === b.id ? null : b.id)}
++            >
++              {subsOf(b).length ? `actions (${subsOf(b).length})` : 'actions'}
++            </button>
++            {openId === b.id && (
++              <ul className="subactions">
++                {subsOf(b).map((s, si) => (
++                  <li key={s.id}>
++                    <input
++                      aria-label={`action ${s.id}`} value={s.label}
++                      onChange={(e) => renameSub(b, s.id, e.target.value)}
++                    />
++                    <button aria-label={`move action ${s.label} up`} onClick={() => moveSub(b, si, -1)}>↑</button>
++                    <button aria-label={`move action ${s.label} down`} onClick={() => moveSub(b, si, 1)}>↓</button>
++                    <button aria-label={`remove action ${s.label}`} onClick={() => removeSub(b, s.id)}>✕</button>
++                  </li>
++                ))}
++                <li><button onClick={() => addSub(b)}>add action</button></li>
++              </ul>
++            )}
+           </li>
+         ))}
+       </ol>
+-      <button onClick={addBlock}>add block</button>
++      {atCap
++        ? <p className="muted">{CAP_COPY}</p>
++        : <button onClick={addBlock}>add block</button>}
+     </div>
+   )
+ }
+diff --git a/src/db/dayLogs.test.ts b/src/db/dayLogs.test.ts
+index b473f62..d315e74 100644
+--- a/src/db/dayLogs.test.ts
++++ b/src/db/dayLogs.test.ts
+@@ -43,3 +43,27 @@ test('committedCount counts only committed days', async () => {
+   expect(await committedCount()).toBe(2)
+   expect((await allDayLogs()).length).toBe(2)
+ })
++
++// CR-04: closeDay sets chips for every block in one pass and stamps closedAt.
++test('closeDay applies chips in one pass and stamps closedAt', async () => {
++  const committed = await commitDay('2026-07-09', SEED_TEMPLATES[0], 1)
++  const [a, b] = committed.blocks.map((x) => x.blockId)
++  const { closeDay } = await import('./dayLogs')
++  await closeDay('2026-07-09', { [a]: ['flowed'], [b]: ["didn't start"] }, 999)
++  const log = await getDayLog('2026-07-09')
++  expect(log?.closedAt).toBe(999)
++  expect(log?.blocks[0].chips).toEqual(['flowed'])
++  expect(log?.blocks[1].chips).toEqual(["didn't start"])
++  // untouched blocks keep their existing chips
++  expect(log?.blocks[2].chips).toEqual([])
++})
++
++// CR-04 guardrail: a zero-chip close is stored identically in shape.
++test('closeDay with zero chips leaves no distinguishing marks beyond closedAt', async () => {
++  await commitDay('2026-07-10', SEED_TEMPLATES[2], 1)
++  const { closeDay } = await import('./dayLogs')
++  await closeDay('2026-07-10', {}, 111)
++  const log = await getDayLog('2026-07-10')
++  expect(log?.closedAt).toBe(111)
++  expect(log?.blocks.every((b) => b.chips.length === 0)).toBe(true)
++})
+diff --git a/src/db/dayLogs.ts b/src/db/dayLogs.ts
+index 61df5ed..39ac6b2 100644
+--- a/src/db/dayLogs.ts
++++ b/src/db/dayLogs.ts
+@@ -31,3 +31,18 @@ export async function committedCount(): Promise<number> {
+ export async function allDayLogs(): Promise<DayLog[]> {
+   return db.dayLogs.toArray()
+ }
++
++/**
++ * CR-04: close the day in one pass. Sets chips for every block and stamps closedAt.
++ * A day closed with zero chips is stored identically in shape to any other day —
++ * closedAt is never read by reports.
++ */
++export async function closeDay(
++  dayKey: string, chipsByBlockId: Record<string, Chip[]>, now: number,
++): Promise<void> {
++  const log = await db.dayLogs.get(dayKey)
++  if (!log || !log.committed) throw new Error('no committed day to close')
++  log.blocks = log.blocks.map((b) => ({ ...b, chips: chipsByBlockId[b.blockId] ?? b.chips }))
++  log.closedAt = now
++  await db.dayLogs.put(log)
++}
+-- 
+2.43.0
+
+
+From acbfc1bfadd968c7e86de8c774dd82a1c2b0e115 Mon Sep 17 00:00:00 2001
+From: Micah <micah@local>
+Date: Fri, 10 Jul 2026 00:40:06 +0000
+Subject: [PATCH 6/7] CR-01: per-block sub-actions, hidden by default
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Collapsed on every screen, disclosure per block, fresh-collapsed daily.
+Check state is component-local and discarded — never persisted, counted,
+or reported (guardrail test asserts report output excludes sub-actions).
+Editing lives in TemplateEditor (SETUP only). LiveScreen rewrite in this
+commit also carries the CR-06 presence line and CR-04 close entry point.
+---
+ src/domain/dayState.test.ts     | 17 ++++++++
+ src/domain/dayState.ts          |  5 ++-
+ src/domain/reports.test.ts      | 14 +++++-
+ src/screens/LiveScreen.test.tsx | 43 +++++++++++++++++-
+ src/screens/LiveScreen.tsx      | 77 +++++++++++++++++++++++++++++----
+ 5 files changed, 145 insertions(+), 11 deletions(-)
+
+diff --git a/src/domain/dayState.test.ts b/src/domain/dayState.test.ts
+index 9a13517..1af7860 100644
+--- a/src/domain/dayState.test.ts
++++ b/src/domain/dayState.test.ts
+@@ -25,3 +25,20 @@ test('buildCommit snapshots block labels with empty chips', () => {
+   expect(log.blocks.every((b) => b.chips.length === 0)).toBe(true)
+   expect(log.blocks[0].blockId).toBe(SEED_TEMPLATES[0].blocks[0].id)
+ })
++
++// CR-01: commit snapshots sub-action labels for in-day display.
++test('buildCommit snapshots sub-action labels', async () => {
++  const { buildCommit } = await import('./dayState')
++  const log = buildCommit('2026-07-09', { id: 't', name: 'Standard', archived: false,
++    blocks: [{ id: 'a', label: 'Morning wash',
++      subActions: [{ id: 's1', label: 'detangle' }, { id: 's2', label: 'condition' }] }] }, 1)
++  expect(log.blocks[0].subActions).toEqual(['detangle', 'condition'])
++})
++
++// Defensive: pre-v2 blocks without subActions commit cleanly.
++test('buildCommit tolerates blocks missing subActions', async () => {
++  const { buildCommit } = await import('./dayState')
++  const log = buildCommit('2026-07-09', { id: 't', name: 'Old', archived: false,
++    blocks: [{ id: 'a', label: 'Deep Work' }] }, 1)
++  expect(log.blocks[0].subActions).toEqual([])
++})
+diff --git a/src/domain/dayState.ts b/src/domain/dayState.ts
+index 1abfb89..fb7ba6f 100644
+--- a/src/domain/dayState.ts
++++ b/src/domain/dayState.ts
+@@ -12,6 +12,9 @@ export function buildCommit(dayKey: string, template: Template, now: number): Da
+     templateName: template.name,
+     committed: true,
+     committedAt: now,
+-    blocks: template.blocks.map((b) => ({ blockId: b.id, label: b.label, chips: [] })),
++    blocks: template.blocks.map((b) => ({
++      blockId: b.id, label: b.label, chips: [],
++      subActions: (b.subActions ?? []).map((s) => s.label),
++    })),
+   }
+ }
+diff --git a/src/domain/reports.test.ts b/src/domain/reports.test.ts
+index fbc8502..90d680e 100644
+--- a/src/domain/reports.test.ts
++++ b/src/domain/reports.test.ts
+@@ -2,7 +2,7 @@ import { isReportDue, computeReport, reportWindow, daysBetween } from './reports
+ import type { AppState, DayLog } from '../types'
+ 
+ const base: AppState = { id: 1, dayRolloverHour: 4, lastReportDate: null,
+-  firstLightShown: false, notificationsEnabled: false }
++  firstLightShown: false, promptHour: 8, notificationsEnabled: false }
+ 
+ const log = (dayKey: string, templateName: string,
+   blocks: { label: string; chips: string[] }[]): DayLog => ({
+@@ -44,3 +44,15 @@ test('computeReport counts templates and finds modal chip per block label', () =
+   expect(r.templateCounts).toEqual({ Standard: 2, Wash: 1 })
+   expect(r.patterns.find((p) => p.label === 'Deep Work')?.modalChip).toBe('dragged')
+ })
++
++// CR-01 guardrail: reports never reference sub-actions in any form.
++test('report output contains no sub-action data', async () => {
++  const { computeReport } = await import('./reports')
++  const logs = [{
++    dayKey: '2026-07-09', templateName: 'Standard', committed: true, committedAt: 1,
++    blocks: [{ blockId: 'a', label: 'Deep Work', chips: ['flowed' as const],
++      subActions: ['open the doc', 'silence phone'] }],
++  }]
++  const report = computeReport('weekly', logs)
++  expect(JSON.stringify(report)).not.toMatch(/subAction|open the doc|silence phone/)
++})
+diff --git a/src/screens/LiveScreen.test.tsx b/src/screens/LiveScreen.test.tsx
+index 7f28335..74ad908 100644
+--- a/src/screens/LiveScreen.test.tsx
++++ b/src/screens/LiveScreen.test.tsx
+@@ -14,9 +14,50 @@ const log: DayLog = {
+ 
+ test('opens a block sheet and forwards the logged chips', async () => {
+   const onLog = vi.fn()
+-  render(<LiveScreen log={log} onLog={onLog} />)
++  render(<LiveScreen log={log} dayOrdinal={1} onLog={onLog} onCloseDay={() => {}} />)
+   await userEvent.click(screen.getByRole('button', { name: /Deep Work/ }))
+   await userEvent.click(screen.getByRole('button', { name: 'flowed' }))
+   await userEvent.click(screen.getByRole('button', { name: /save/i }))
+   expect(onLog).toHaveBeenCalledWith('b', ['flowed'], undefined)
+ })
++
++// CR-06: descriptive presence line — day ordinal and template, nothing evaluative.
++test('shows the presence line with day ordinal and template', () => {
++  render(<LiveScreen log={log} dayOrdinal={4} onLog={() => {}} onCloseDay={() => {}} />)
++  expect(screen.getByText('day 4 · Standard')).toBeInTheDocument()
++})
++
++// CR-01: sub-actions collapsed by default; disclosure per block; check state in-memory only.
++test('sub-actions are hidden until disclosed and check state is not forwarded anywhere', async () => {
++  const withSubs: DayLog = { ...log, blocks: [
++    { blockId: 'a', label: 'Morning wash', chips: [], subActions: ['detangle', 'condition'] },
++    { blockId: 'b', label: 'Deep Work', chips: [] },
++  ] }
++  const onLog = vi.fn()
++  const onCloseDay = vi.fn()
++  render(<LiveScreen log={withSubs} dayOrdinal={1} onLog={onLog} onCloseDay={onCloseDay} />)
++  expect(screen.queryByText('detangle')).not.toBeInTheDocument()
++  await userEvent.click(screen.getByRole('button', { name: 'show actions for Morning wash' }))
++  const box = screen.getByLabelText(/detangle/) as HTMLInputElement
++  await userEvent.click(box)
++  expect(box.checked).toBe(true)
++  // checking a sub-action triggers no logging or persistence call
++  expect(onLog).not.toHaveBeenCalled()
++  expect(onCloseDay).not.toHaveBeenCalled()
++})
++
++test('a block without sub-actions renders no disclosure control', () => {
++  render(<LiveScreen log={log} dayOrdinal={1} onLog={() => {}} onCloseDay={() => {}} />)
++  expect(screen.queryByRole('button', { name: /show actions/ })).not.toBeInTheDocument()
++})
++
++// CR-04: close the day in one pass.
++test('close-the-day sheet chips all blocks in one flow', async () => {
++  const onCloseDay = vi.fn()
++  render(<LiveScreen log={log} dayOrdinal={1} onLog={() => {}} onCloseDay={onCloseDay} />)
++  await userEvent.click(screen.getByRole('button', { name: /close the day/i }))
++  await userEvent.click(screen.getByRole('button', { name: 'Morning wash: flowed' }))
++  await userEvent.click(screen.getByRole('button', { name: 'Deep Work: dragged' }))
++  await userEvent.click(screen.getByRole('button', { name: /^close the day$/i }))
++  expect(onCloseDay).toHaveBeenCalledWith({ a: ['flowed'], b: ['dragged'] })
++})
+diff --git a/src/screens/LiveScreen.tsx b/src/screens/LiveScreen.tsx
+index 9ccfd03..ebecf20 100644
+--- a/src/screens/LiveScreen.tsx
++++ b/src/screens/LiveScreen.tsx
+@@ -1,13 +1,39 @@
+ import { useState } from 'react'
+ import type { Chip, DayLog } from '../types'
+ import { ChipSheet } from '../components/ChipSheet'
++import { CloseDaySheet } from '../components/CloseDaySheet'
+ 
++/**
++ * LIVE: log outcomes only. Structure is locked.
++ * CR-06: presence line — descriptive, muted, accentless, no tap target.
++ * CR-01: sub-actions collapsed by default, disclosure per block; check state
++ * lives in component state only and is discarded — never persisted, counted,
++ * or reported.
++ */
+ export function LiveScreen(
+-  { log, onLog }: { log: DayLog; onLog: (blockId: string, chips: Chip[], note?: string) => void },
++  { log, dayOrdinal, onLog, onCloseDay }:
++  { log: DayLog; dayOrdinal: number
++    onLog: (blockId: string, chips: Chip[], note?: string) => void
++    onCloseDay: (chips: Record<string, Chip[]>) => void },
+ ) {
+   const [openId, setOpenId] = useState<string | null>(null)
++  const [disclosedId, setDisclosedId] = useState<string | null>(null)
++  const [checked, setChecked] = useState<Record<string, boolean>>({}) // in-memory only, by design
++  const [closing, setClosing] = useState(false)
+   const open = log.blocks.find((b) => b.blockId === openId)
+ 
++  if (closing) {
++    return (
++      <main style={{ padding: '1.5rem' }}>
++        <CloseDaySheet
++          log={log}
++          onClose={(chips) => { onCloseDay(chips); setClosing(false) }}
++          onCancel={() => setClosing(false)}
++        />
++      </main>
++    )
++  }
++
+   if (open) {
+     return (
+       <main style={{ padding: '1.5rem' }}>
+@@ -21,14 +47,49 @@ export function LiveScreen(
+ 
+   return (
+     <main style={{ padding: '1.5rem' }}>
+-      <h1>{log.templateName}</h1>
+-      <ol>
+-        {log.blocks.map((b) => (
+-          <li key={b.blockId}>
+-            <button onClick={() => setOpenId(b.blockId)}>{b.label}</button>
+-          </li>
+-        ))}
++      <p className="muted presence" aria-hidden="false">day {dayOrdinal} · {log.templateName}</p>
++      <h1 className="display">{log.templateName}</h1>
++      <div className="tickstrip" aria-hidden="true" />
++      <ol className="blocks">
++        {log.blocks.map((b) => {
++          const subs = b.subActions ?? []
++          const disclosed = disclosedId === b.blockId
++          return (
++            <li key={b.blockId}>
++              <button onClick={() => setOpenId(b.blockId)}>{b.label}</button>
++              {subs.length > 0 && (
++                <button
++                  aria-label={`show actions for ${b.label}`} aria-expanded={disclosed}
++                  onClick={() => setDisclosedId(disclosed ? null : b.blockId)}
++                >
++                  {disclosed ? '–' : '+'}
++                </button>
++              )}
++              {disclosed && (
++                <ul className="subactions">
++                  {subs.map((label, i) => {
++                    const key = `${b.blockId}:${i}`
++                    return (
++                      <li key={key}>
++                        <label>
++                          <input
++                            type="checkbox" checked={checked[key] ?? false}
++                            onChange={() => setChecked((c) => ({ ...c, [key]: !c[key] }))}
++                          />
++                          {label}
++                        </label>
++                      </li>
++                    )
++                  })}
++                </ul>
++              )}
++            </li>
++          )
++        })}
+       </ol>
++      {!log.closedAt && (
++        <button onClick={() => setClosing(true)}>close the day</button>
++      )}
+     </main>
+   )
+ }
+-- 
+2.43.0
+
+
+From 8e5fd387e1fecfe28234ca37359268da2907e0fc Mon Sep 17 00:00:00 2001
+From: Micah <micah@local>
+Date: Fri, 10 Jul 2026 00:40:06 +0000
+Subject: [PATCH 7/7] Design-system port: monochrome + single orange accent,
+ condensed display type, tick strip
+
+Accent discipline: one accented element per screen (primary action only);
+presence line explicitly muted. 44px touch-target floor per v2 spec.
+---
+ src/styles/theme.css | 62 +++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 61 insertions(+), 1 deletion(-)
+
+diff --git a/src/styles/theme.css b/src/styles/theme.css
+index 4a69118..d74148f 100644
+--- a/src/styles/theme.css
++++ b/src/styles/theme.css
+@@ -1,5 +1,8 @@
++/* DAY/OS design system port — monochrome, one accent, maximum restraint.
++   Accent discipline: at most one accented element per screen (the primary action). */
+ :root {
+-  --bg: #111111; --fg: #eeeeee; --muted: #888888; --line: #333333;
++  --bg: #0d0d0d; --fg: #eeeeee; --muted: #8a8a8a; --line: #2e2e2e;
++  --accent: #ff4f00; /* the only color in the app */
+   color-scheme: dark;
+ }
+ * { box-sizing: border-box; }
+@@ -9,3 +12,60 @@ body {
+   font: 16px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+   -webkit-font-smoothing: antialiased;
+ }
++
++h1, .display {
++  font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Neue', sans-serif;
++  font-stretch: condensed;
++  font-weight: 700;
++  font-size: clamp(2.25rem, 9vw, 4rem);
++  line-height: 0.95;
++  letter-spacing: -0.01em;
++  text-transform: uppercase;
++  margin: 0.25rem 0 0.75rem;
++}
++h2 { font-family: 'Archivo Narrow', 'Arial Narrow', sans-serif; text-transform: uppercase; letter-spacing: 0.02em; }
++
++.muted { color: var(--muted); }
++.presence {
++  font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase;
++  margin: 0 0 0.25rem; user-select: none;
++}
++
++/* Signature tick strip */
++.tickstrip {
++  height: 14px; margin: 0.25rem 0 1.25rem;
++  background: repeating-linear-gradient(
++    to right, var(--fg) 0, var(--fg) 1px, transparent 1px, transparent 9px);
++  opacity: 0.5;
++}
++
++button {
++  background: transparent; color: var(--fg);
++  border: 1px solid var(--line); border-radius: 0;
++  font: inherit; padding: 0.5rem 0.9rem; cursor: pointer;
++  min-height: 44px; /* v2 spec accessibility floor */
++}
++button:active { background: var(--fg); color: var(--bg); }
++button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
++button.primary { border-color: var(--accent); color: var(--accent); }
++button.primary:active { background: var(--accent); color: var(--bg); }
++
++input[type="text"], input[type="number"], input:not([type]) {
++  background: transparent; color: var(--fg);
++  border: none; border-bottom: 1px solid var(--line);
++  font: inherit; padding: 0.35rem 0.1rem;
++}
++input:focus { outline: none; border-bottom-color: var(--fg); }
++
++ol.blocks { list-style: none; padding: 0; margin: 0; }
++ol.blocks > li { border-top: 1px solid var(--line); padding: 0.4rem 0; }
++ol.blocks > li:last-child { border-bottom: 1px solid var(--line); }
++ol.blocks > li > button:first-child {
++  border: none; width: auto; text-align: left; padding-left: 0;
++  font-family: 'Archivo Narrow', 'Arial Narrow', sans-serif;
++  font-size: 1.25rem; text-transform: uppercase;
++}
++
++ul.subactions { list-style: none; padding: 0 0 0 1rem; margin: 0.25rem 0 0.5rem; }
++ul.subactions li { padding: 0.15rem 0; color: var(--muted); }
++ul.subactions input[type="checkbox"] { accent-color: var(--fg); margin-right: 0.5rem; }
+-- 
+2.43.0
+
