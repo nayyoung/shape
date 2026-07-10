@@ -69,7 +69,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .chip {
   border: 1px solid var(--faint); background: none; color: var(--ink);
   font-family: var(--mono); font-size: 11px; letter-spacing: 1px; text-transform: uppercase;
-  padding: 8px 10px; min-height: 36px; transition: background 80ms, color 80ms;
+  padding: 8px 10px; min-height: 44px; transition: background 80ms, color 80ms;
 }
 .chip-on { background: var(--act); border-color: var(--act); color: var(--ground); font-weight: 700; }
 
