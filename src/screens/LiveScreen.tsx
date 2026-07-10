@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Chip, DayLog } from '../types'
+import { Frame } from '../components/ui/Frame'
 import { ChipSheet } from '../components/ChipSheet'
 
 export function LiveScreen(
@@ -8,27 +9,35 @@ export function LiveScreen(
   const [openId, setOpenId] = useState<string | null>(null)
   const open = log.blocks.find((b) => b.blockId === openId)
 
+  const marker = (
+    <>
+      <span className="live-dot" aria-hidden="true">●</span> LIVE ·{' '}
+      <span className="tname">{log.templateName}</span>
+    </>
+  )
+
   if (open) {
     return (
-      <main style={{ padding: '1.5rem' }}>
+      <Frame marker={marker}>
         <ChipSheet
           block={open}
           onSave={(chips, note) => { onLog(open.blockId, chips, note); setOpenId(null) }}
         />
-      </main>
+      </Frame>
     )
   }
 
   return (
-    <main style={{ padding: '1.5rem' }}>
-      <h1>{log.templateName}</h1>
-      <ol>
-        {log.blocks.map((b) => (
-          <li key={b.blockId}>
-            <button onClick={() => setOpenId(b.blockId)}>{b.label}</button>
-          </li>
+    <Frame marker={marker}>
+      <div style={{ borderBottom: '2px solid var(--ink)' }}>
+        {log.blocks.map((b, i) => (
+          <div key={b.blockId} className="ruled-row">
+            <span className="row-marker">{String(i + 1).padStart(2, '0')}</span>
+            <button className="row-body upper" style={{ textAlign: 'left', background: 'none', border: 'none' }}
+              onClick={() => setOpenId(b.blockId)}>{b.label}</button>
+          </div>
         ))}
-      </ol>
-    </main>
+      </div>
+    </Frame>
   )
 }
